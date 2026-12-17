@@ -80,8 +80,13 @@ public:
 	bool fm_tx_active() const { return modem_.fm_tx_active(); }
 	void inject_baseband_samples(const int16_t *samples, size_t count) { modem_.inject_discriminator_samples(samples, count); }
 	void set_iq_enabled(bool on) { iq_enabled_ = on; }
-	// Every block of 8 kHz audio that modulates FM transmit.
-	using FmTxTap = std::function<void(const int16_t *, size_t)>;
+	// Full-scale deviation for prompt FIFO audio on FM transmit. It matches the
+	// receive discriminator's full scale (C4fmFrontend, 1800 Hz = 32768), so a
+	// sample pushed at the sender comes back with the same value at the
+	// receiver's FM RX RAM. A modelling choice, not a measured chip value.
+	static constexpr uint32_t PROMPT_TX_DEVIATION_HZ = 1800;
+	// Every block of 8 kHz audio that modulates FM transmit; prompt = from the prompt FIFO.
+	using FmTxTap = std::function<void(const int16_t *, size_t, bool prompt)>;
 	void set_fm_tx_tap(FmTxTap tap) { fm_tx_tap_ = std::move(tap); }
 	// Without host microphone samples the mic is a 1 kHz test tone (default) or silence.
 	void set_mic_test_tone(bool on) { mic_test_tone_ = on; }

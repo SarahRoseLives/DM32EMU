@@ -896,8 +896,23 @@ void Machine::tick(uint64_t cycles)
 	} else {
 		pcm_next_apb_ = 0;
 	}
-	if (fm_ && (fd_.state == 0xC1FEu || modem_.fm_tx_active()) &&
-	    (fd_.bandwidth == 0x3028u || fd_.bandwidth == 0x4008u)) {
+	const bool fm_tx = fm_ && (fd_.state == 0xC1FEu || modem_.fm_tx_active()) &&
+			   (fd_.bandwidth == 0x3028u || fd_.bandwidth == 0x4008u);
+	if (fm_tx && modem_.prompt_play_enabled()) {
+		// AUDIO_CONTROL b7: the prompt FIFO's audio modulates the carrier
+		// instead of the microphone. Its samples come out at 8 kHz on the
+		// modem's own 4 ms clock (silence when the FIFO runs dry).
+		int16_t samples[512];
+		size_t n;
+		while ((n = modem_.take_prompt_audio(samples, 512)) != 0)
+		{
+			if (fm_tx_tap_) fm_tx_tap_(samples, n, true);
+			fm_->modulate(samples, n, PROMPT_TX_DEVIATION_HZ);
+		}
+		fm_tx_next_apb_ = 0;
+	} else if (fm_tx) {
+		int16_t drop[512];
+		while (modem_.take_prompt_audio(drop, 512) != 0) {}
 		if (fm_tx_next_apb_ == 0) fm_tx_next_apb_ = apb_cycles_;
 		int loops = 0;
 		while (apb_cycles_ >= fm_tx_next_apb_ && loops++ < 64) {
@@ -911,11 +926,13 @@ void Machine::tick(uint64_t cycles)
 					pcm_phase_ = (pcm_phase_ + 1u) % 8000u;
 				}
 			}
-			if (fm_tx_tap_) fm_tx_tap_(samples, 80);
+			if (fm_tx_tap_) fm_tx_tap_(samples, 80, false);
 			fm_->modulate(samples, 80);
 			fm_tx_next_apb_ += 840000ull;
 		}
 	} else {
+		int16_t drop[512];
+		while (modem_.take_prompt_audio(drop, 512) != 0) {}
 		fm_tx_next_apb_ = 0;
 	}
 }

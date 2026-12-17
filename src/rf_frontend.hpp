@@ -41,7 +41,8 @@ public:
 	void set_frequency(uint32_t hz) override { frequency_ = hz; }
 	uint32_t frequency() const override { return frequency_; }
 
-	void modulate(const int16_t *audio, size_t count);
+	// deviation_hz: full-scale deviation for this audio, 0 = the front end's own
+	void modulate(const int16_t *audio, size_t count, uint32_t deviation_hz = 0);
 	void demodulate(const IqSample *samples, size_t count);
 	void set_audio_sink(std::function<void(const int16_t *, size_t)> sink) { audio_sink_ = std::move(sink); }
 	void reset();
