@@ -43,3 +43,7 @@ add_executable(test_firmware_dual_rf test_firmware_dual_rf.cpp)
 target_link_libraries(test_firmware_dual_rf PRIVATE dm32core)
 add_test(NAME firmware_dual_rf COMMAND test_firmware_dual_rf)
 set_tests_properties(firmware_dual_rf PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)
+
+add_executable(test_prompt_fifo test_prompt_fifo.cpp)
+target_link_libraries(test_prompt_fifo PRIVATE dm32core)
+add_test(NAME prompt_fifo COMMAND test_prompt_fifo)

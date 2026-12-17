@@ -85,6 +85,7 @@ public:
 	void set_fm_tx_tap(FmTxTap tap) { fm_tx_tap_ = std::move(tap); }
 	// Without host microphone samples the mic is a 1 kHz test tone (default) or silence.
 	void set_mic_test_tone(bool on) { mic_test_tone_ = on; }
+	const HrC7000Modem &modem() const { return modem_; }
 	bool iq_enabled() const { return iq_enabled_; }
 	void set_audio_sink(std::function<void(const int16_t *, size_t)> sink) { audio_sink_ = std::move(sink); }
 	void inject_microphone_samples(const int16_t *samples, size_t count);
@@ -135,6 +136,7 @@ private:
 	};
 	GpsState gps_;
 	void gps_tick();
+	void prompt_fifo_bytes(uint32_t off, uint32_t bytes);
 	FmTxTap fm_tx_tap_;
 	bool mic_test_tone_ = true;
 	void gps_sentence(const char *body);

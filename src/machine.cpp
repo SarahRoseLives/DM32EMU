@@ -151,6 +151,18 @@ void Machine::receive_dibits(const uint8_t *dibits, size_t count)
 	}
 }
 
+// The prompt FIFO's write port: every byte the CPU writes to 0x980..0x9BF
+// counts towards the next 64-byte chunk (modem-hrc7000.md 8.4).
+void Machine::prompt_fifo_bytes(uint32_t off, uint32_t bytes)
+{
+	const uint32_t lo = HrC7000Modem::PROMPT_FIFO_OFF;
+	const uint32_t hi = lo + HrC7000Modem::PROMPT_CHUNK_BYTES;
+	if (off + bytes <= lo || off >= hi) return;
+	const uint32_t first = std::max(off, lo);
+	const uint32_t last = std::min(off + bytes, hi);
+	modem_.prompt_fifo_write(last - first);
+}
+
 void Machine::inject_microphone_samples(const int16_t *samples, size_t count)
 {
 	if (samples == nullptr) return;
@@ -466,7 +478,11 @@ void Machine::write8(uint32_t addr, uint8_t value)
 	if (addr < RAM_SIZE) { ram_[addr] = value; return; }
 	if (in(addr, FLASH_BASE, FLASH_SIZE)) { flash_[addr - FLASH_BASE] = value; return; }
 	if (in(addr, SYS_SRAM_BASE, SYS_SRAM_SIZE)) { sys_sram_[addr - SYS_SRAM_BASE] = value; speaker_pcm_byte(addr - SYS_SRAM_BASE, value); return; }
-	if (in(addr, MODEM_RAM_BASE, MODEM_RAM_SIZE)) { modem_ram_[addr - MODEM_RAM_BASE] = value; return; }
+	if (in(addr, MODEM_RAM_BASE, MODEM_RAM_SIZE)) {
+		modem_ram_[addr - MODEM_RAM_BASE] = value;
+		prompt_fifo_bytes(addr - MODEM_RAM_BASE, 1);
+		return;
+	}
 	mmio_write(addr, value, 1);
 }
 
@@ -480,7 +496,11 @@ void Machine::write16(uint32_t addr, uint16_t value)
 		speaker_pcm_byte(addr - SYS_SRAM_BASE + 1u, (uint8_t)(value >> 8));
 		return;
 	}
-	if (in(addr, MODEM_RAM_BASE, MODEM_RAM_SIZE - 1)) { wr16le(modem_ram_.data() + (addr - MODEM_RAM_BASE), value); return; }
+	if (in(addr, MODEM_RAM_BASE, MODEM_RAM_SIZE - 1)) {
+		wr16le(modem_ram_.data() + (addr - MODEM_RAM_BASE), value);
+		prompt_fifo_bytes(addr - MODEM_RAM_BASE, 2);
+		return;
+	}
 	mmio_write(addr, value, 2);
 }
 
@@ -493,7 +513,11 @@ void Machine::write32(uint32_t addr, uint32_t value)
 		for (int i = 0; i < 4; i++) speaker_pcm_byte(addr - SYS_SRAM_BASE + (uint32_t)i, (uint8_t)(value >> (8 * i)));
 		return;
 	}
-	if (in(addr, MODEM_RAM_BASE, MODEM_RAM_SIZE - 3)) { wr32le(modem_ram_.data() + (addr - MODEM_RAM_BASE), value); return; }
+	if (in(addr, MODEM_RAM_BASE, MODEM_RAM_SIZE - 3)) {
+		wr32le(modem_ram_.data() + (addr - MODEM_RAM_BASE), value);
+		prompt_fifo_bytes(addr - MODEM_RAM_BASE, 4);
+		return;
+	}
 	mmio_write(addr, value, 4);
 }
 
@@ -1295,7 +1319,7 @@ uint32_t Machine::mmio_read(uint32_t addr, uint32_t size)
 {
 	if (in(addr, SYS_BASE, 0x1000)) {
 		const uint32_t off = addr - SYS_BASE;
-		if (off >= 0x100u && off < 0x600u) return modem_.read(off, size);
+		if ((off >= 0x100u && off < 0x600u) || off == 0x080u) return modem_.read(off, size);
 		switch (off) {
 		case 0x000: return sys_.soft_rstn;
 		case 0x004: return sys_.clk_ctrl | 0xC0000000u; // PLL locked and clock switch done
@@ -1435,7 +1459,7 @@ void Machine::mmio_write(uint32_t addr, uint32_t value, uint32_t size)
 {
 	if (in(addr, SYS_BASE, 0x1000)) {
 		const uint32_t sys_off = addr - SYS_BASE;
-		if (sys_off >= 0x100u && sys_off < 0x600u) {
+		if ((sys_off >= 0x100u && sys_off < 0x600u) || sys_off == 0x080u) {
 			modem_.write(sys_off, value, size, apb_cycles_);
 			return;
 		}
