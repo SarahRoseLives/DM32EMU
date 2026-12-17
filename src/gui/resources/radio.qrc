@@ -1,0 +1,5 @@
+<RCC>
+  <qresource prefix="/">
+    <file>baofeng_dm32-uv.svg</file>
+  </qresource>
+</RCC>

@@ -8,21 +8,27 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
-#include <QRadialGradient>
+#include <QPolygonF>
+#include <QSvgRenderer>
 #include <QtMath>
 
 namespace {
 
-constexpr double CANVAS_W = 520.0;
-constexpr double CANVAS_H = 980.0;
+// The radio artwork (resources/baofeng_dm32-uv.svg) is drawn in a 380 x 880 view box.
+// Everything below is in those coordinates. Only the part with the controls is shown:
+// the antenna, the battery below the keypad and the empty margins either side are cropped, so the
+// radio fills the widget and the screen is larger.
+const QRectF VIEW(72, 78, 236, 674);
+constexpr double CANVAS_W = 236.0;
+constexpr double CANVAS_H = 674.0;
 
-const QRectF BODY(70, 60, 380, 880);
-const QRectF SCREEN_BEZEL(126, 110, 268, 332);
-const QRectF SCREEN(140, 116, 240, 320);
+// The LCD fills the artwork's screen well (the lens bezel around it was removed from the SVG);
+// the 240 x 320 frame keeps its 3:4 shape.
+const QRectF SCREEN(117, 262.67, 146, 194.67);
 
 QPointF toCanvas(const QPointF &p, double scale, const QPointF &origin)
 {
-	return (p - origin) / scale;
+	return (p - origin) / scale + VIEW.topLeft();
 }
 
 } // namespace
@@ -34,60 +40,52 @@ RadioWidget::RadioWidget(QWidget *parent) : QWidget(parent)
 	rebuild();
 }
 
+RadioWidget::~RadioWidget() = default;
+
+// Hit areas over the artwork, by the names Machine::set_key() knows.
 void RadioWidget::rebuild()
 {
 	buttons_.clear();
-	const double kx[3] = {146, 236, 326};
-	const double ky[4] = {574, 642, 710, 778};
-	const double kw = 72, kh = 54;
-	const QColor num("#2d3239");
-	const QColor green("#2f8f57");
-	const QColor red("#a83232");
-	const QColor nav("#353b45");
-
-	auto add = [&](const QString &name, const QString &label, const QRectF &rect,
-		       const QColor &color, int fontPx = 18, const QString &sub = {}) {
-		buttons_.push_back({name, label, rect, color, false, fontPx, sub, 10});
-	};
-	auto key = [&](const QString &name, const QString &label, int col, int row,
-		       const QString &sub = {}, int fontPx = 19) {
-		add(name, label, QRectF(kx[col], ky[row], kw, kh), num, fontPx, sub);
+	auto add = [&](const QString &name, const QRectF &rect, double radius = 7) {
+		buttons_.push_back({name, rect, radius});
 	};
 
-	// The four keys in the row under the screen: the left soft/menu key, the
-	// arrows printed P1/P2, and the green up/down navigation. BACK is the red
-	// button below the soft key, as on the radio.
-	add("menu", "MENU", QRectF(120, 470, 64, 44), green, 11);
-	add("left", "P1", QRectF(196, 470, 60, 44), nav, 15, "\u25C0");
-	add("right", "P2", QRectF(262, 470, 60, 44), nav, 15, "\u25B6");
-	add("up", "\u25B2", QRectF(328, 470, 40, 40), green, 19);
-	add("down", "\u25BC", QRectF(328, 514, 40, 40), nav, 16);
-	add("back", "BACK", QRectF(120, 514, 64, 40), red, 11);
+	// Below the screen: OK / menu; the D-pad (P1, P2, up, down); the home / back key.
+	add("menu", QRectF(123, 487, 30, 68), 9);
+	add("left", QRectF(157, 487, 20, 68), 7);
+	add("right", QRectF(203, 487, 20, 68), 7);
+	add("up", QRectF(177, 487, 26, 21), 5);
+	add("down", QRectF(177, 534, 26, 21), 5);
+	add("back", QRectF(227, 487, 30, 68), 9);	// one key, printed with home and back
 
-	key("1", "1", 0, 0);
-	key("2", "2", 1, 0, "ABC");
-	key("3", "3", 2, 0, "DEF");
-	key("4", "4", 0, 1, "GHI");
-	key("5", "5", 1, 1, "JKL");
-	key("6", "6", 2, 1, "MNO");
-	key("7", "7", 0, 2, "PQRS");
-	key("8", "8", 1, 2, "TUV");
-	key("9", "9", 2, 2, "WXYZ");
-	key("*", "*", 0, 3, {}, 20);
-	key("0", "0", 1, 3, "+", 19);
-	key("#", "#", 2, 3, {}, 20);
+	// The 3 x 4 keypad.
+	static const char *const keys[4][3] = {{"1", "2", "3"}, {"4", "5", "6"}, {"7", "8", "9"}, {"*", "0", "#"}};
+	const double kx[3] = {120, 167, 215};
+	const double kw[3] = {45, 46, 45};
+	for (int r = 0; r < 4; r++) {
+		for (int c = 0; c < 3; c++) add(keys[r][c], QRectF(kx[c], 576 + 38 * r, kw[c], 26), c == 1 ? 2 : 12);
+	}
 
-	buttons_.push_back({"ptt", "PTT", QRectF(30, 340, 34, 132), QColor("#b06426"), true, 14, {}, 10});
-	buttons_.push_back({"sk1", "SK1", QRectF(30, 480, 34, 70), QColor("#3b4048"), true, 13, {}, 10});
-	buttons_.push_back({"sk2", "SK2", QRectF(30, 558, 34, 70), QColor("#3b4048"), true, 13, {}, 10});
+	// Side keys on the left edge: PTT, then SK1 and SK2.
+	add("ptt", QRectF(87, 320, 19, 140), 7);
+	add("sk1", QRectF(88, 492, 18, 36), 7);
+	add("sk2", QRectF(88, 544, 18, 36), 7);
 }
 
-QSize RadioWidget::sizeHint() const { return QSize(560, 980); }
-QSize RadioWidget::minimumSizeHint() const { return QSize(380, 760); }
+QSize RadioWidget::sizeHint() const { return QSize(301, 860); }
+QSize RadioWidget::minimumSizeHint() const { return QSize(201, 575); }
 
 void RadioWidget::setFrame(const QImage &frame)
 {
 	frame_ = frame;
+	scaled_dirty_ = true;
+	update();
+}
+
+void RadioWidget::setSmoothing(bool on)
+{
+	smooth_ = on;
+	scaled_dirty_ = true;
 	update();
 }
 
@@ -107,6 +105,21 @@ void RadioWidget::releasePressed()
 	}
 }
 
+// The artwork is rendered once per widget size and device pixel ratio.
+void RadioWidget::renderArtwork(const QSizeF &logical, double dpr)
+{
+	const QSize px((int)std::ceil(logical.width() * dpr), (int)std::ceil(logical.height() * dpr));
+	if (!art_.isNull() && art_.size() == px) return;
+	if (!svg_) svg_ = std::make_unique<QSvgRenderer>(QStringLiteral(":/baofeng_dm32-uv.svg"));
+	art_ = QPixmap(px);
+	art_.setDevicePixelRatio(dpr);
+	art_.fill(Qt::transparent);
+	QPainter ap(&art_);
+	ap.setRenderHint(QPainter::Antialiasing, true);
+	svg_->setViewBox(VIEW);
+	svg_->render(&ap, QRectF(QPointF(0, 0), logical));
+}
+
 void RadioWidget::paintEvent(QPaintEvent *)
 {
 	QPainter p(this);
@@ -115,120 +128,59 @@ void RadioWidget::paintEvent(QPaintEvent *)
 
 	const double scale = qMin(width() / CANVAS_W, height() / CANVAS_H);
 	const QPointF origin((width() - CANVAS_W * scale) / 2.0, (height() - CANVAS_H * scale) / 2.0);
+
+	renderArtwork(QSizeF(CANVAS_W * scale, CANVAS_H * scale), devicePixelRatioF());
+	p.drawPixmap(origin, art_);
+
 	p.translate(origin);
 	p.scale(scale, scale);
+	p.translate(-VIEW.topLeft());
 
-	// Body and a little shadow.
-	p.setPen(Qt::NoPen);
-	p.setBrush(QColor(0, 0, 0, 90));
-	p.drawRoundedRect(BODY.adjusted(8, 10, 10, 14), 42, 42);
-	QLinearGradient bodyGrad(BODY.topLeft(), BODY.bottomRight());
-	bodyGrad.setColorAt(0.0, QColor("#252a31"));
-	bodyGrad.setColorAt(0.55, QColor("#1b1f25"));
-	bodyGrad.setColorAt(1.0, QColor("#121519"));
-	p.setBrush(bodyGrad);
-	p.drawRoundedRect(BODY, 38, 38);
-	p.setBrush(Qt::NoBrush);
-	p.setPen(QPen(QColor("#3a424d"), 2));
-	p.drawRoundedRect(BODY.adjusted(2, 2, -2, -2), 36, 36);
-
-	// Antenna and the two top knobs.
-	p.setPen(QPen(QColor(0, 0, 0, 80), 9, Qt::SolidLine, Qt::RoundCap));
-	p.drawLine(QPointF(248, 0), QPointF(248, 66));
-	p.setPen(QPen(QColor("#1a1e24"), 6, Qt::SolidLine, Qt::RoundCap));
-	p.drawLine(QPointF(248, 0), QPointF(248, 66));
-	p.setPen(QPen(QColor("#4a525e"), 2, Qt::SolidLine, Qt::RoundCap));
-	p.drawLine(QPointF(245, 4), QPointF(245, 56));
-	auto knob = [&](double cx, double cy, double radius) {
-		QRadialGradient grad(QPointF(cx - radius * 0.35, cy - radius * 0.4), radius * 1.8);
-		grad.setColorAt(0.0, QColor("#4b535e"));
-		grad.setColorAt(0.55, QColor("#292e35"));
-		grad.setColorAt(1.0, QColor("#101318"));
-		p.setPen(Qt::NoPen);
-		p.setBrush(grad);
-		p.drawEllipse(QPointF(cx, cy), radius, radius);
-		p.setPen(QPen(QColor("#0c0e12"), 2));
-		for (int i = -2; i <= 2; i++)
-			p.drawLine(QPointF(cx - radius * 0.55, cy + i * radius * 0.28),
-				   QPointF(cx + radius * 0.55, cy + i * radius * 0.28));
-	};
-	knob(192, 38, 18);
-	knob(310, 38, 20);
-
-	// Brand and speaker grille.
-	p.setPen(QColor("#d6b45a"));
-	QFont brand("DejaVu Sans", 1);
-	brand.setPixelSize(24);
-	brand.setBold(true);
-	p.setFont(brand);
-	p.drawText(QRectF(BODY.left(), 62, BODY.width(), 28), Qt::AlignHCenter | Qt::AlignVCenter,
-			 "DM-32UV");
-	p.setPen(QPen(QColor("#454d58"), 2));
-	for (int i = 0; i < 4; i++) {
-		p.drawLine(QPointF(214, 94 + i * 5), QPointF(306, 94 + i * 5));
-	}
-
-	// Screen recess and image.
-	p.setPen(QPen(QColor("#050607"), 2));
-	p.setBrush(QColor("#050607"));
-	p.drawRoundedRect(SCREEN_BEZEL, 10, 10);
+	// The LCD and a little glass glare over it.
 	if (!frame_.isNull()) {
-		p.setRenderHint(QPainter::SmoothPixmapTransform, false);
-		p.drawImage(SCREEN, frame_);
+		if (smooth_) {
+			// Scale once to the exact device pixel size of the LCD, then draw it 1:1.
+			const double dpr = devicePixelRatioF();
+			const QSize target((int)std::lround(SCREEN.width() * scale * dpr),
+					   (int)std::lround(SCREEN.height() * scale * dpr));
+			if (scaled_dirty_ || scaled_.size() != target) {
+				scaled_ = frame_.scaled(target, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+				scaled_.setDevicePixelRatio(dpr);
+				scaled_dirty_ = false;
+			}
+			p.save();
+			p.resetTransform();
+			p.drawImage(QPointF(origin.x() + (SCREEN.left() - VIEW.left()) * scale,
+					    origin.y() + (SCREEN.top() - VIEW.top()) * scale), scaled_);
+			p.restore();
+		} else {
+			p.setRenderHint(QPainter::SmoothPixmapTransform, false);
+			p.drawImage(SCREEN, frame_);
+		}
+		QLinearGradient glare(SCREEN.topLeft(), SCREEN.bottomRight());
+		glare.setColorAt(0.0, QColor(255, 255, 255, 26));
+		glare.setColorAt(0.45, QColor(255, 255, 255, 6));
+		glare.setColorAt(0.46, QColor(255, 255, 255, 0));
+		p.setPen(Qt::NoPen);
+		p.setBrush(glare);
+		p.drawRect(SCREEN);
 	} else {
 		p.setPen(QColor("#59616d"));
 		QFont f("DejaVu Sans");
-		f.setPixelSize(14);
+		f.setPixelSize(9);
 		p.setFont(f);
-		p.drawText(SCREEN, Qt::AlignCenter, "Open a firmware image");
+		p.drawText(SCREEN, Qt::AlignCenter | Qt::TextWordWrap, "Open a firmware image");
 	}
 
-	// Buttons.
+	// Hover and pressed feedback over the artwork's own keys.
 	for (const auto &b : buttons_) {
 		const bool down = (b.name == pressed_);
 		const bool hover = has_mouse_ && b.rect.contains(mouse_canvas_);
-		QColor fill = down ? b.color.darker(145) : (hover ? b.color.lighter(118) : b.color);
+		if (!down && !hover) continue;
 		p.setPen(Qt::NoPen);
-		p.setBrush(QColor(0, 0, 0, 70));
-		p.drawRoundedRect(b.rect.translated(0, 2), 9, 9);
-		p.setBrush(fill);
-		p.drawRoundedRect(b.rect, 9, 9);
-		p.setBrush(Qt::NoBrush);
-		p.setPen(QPen(down ? b.color.darker(180) : QColor(255, 255, 255, 30), 1));
-		p.drawRoundedRect(b.rect.adjusted(0.5, 0.5, -0.5, -0.5), 9, 9);
-
-		p.setPen(QColor("#f2f3f5"));
-		QFont f("DejaVu Sans");
-		f.setPixelSize(b.fontPx);
-		f.setBold(b.fontPx >= 16 || b.name == "ptt");
-		p.setFont(f);
-		if (b.vertical) {
-			p.save();
-			p.translate(b.rect.center());
-			p.rotate(-90);
-			p.drawText(QRectF(-b.rect.height() / 2, -b.rect.width() / 2, b.rect.height(), b.rect.width()),
-					 Qt::AlignCenter, b.label);
-			p.restore();
-		} else if (!b.sublabel.isEmpty()) {
-			p.drawText(b.rect.adjusted(0, 2, 0, -12), Qt::AlignCenter, b.label);
-			QFont small("DejaVu Sans");
-			small.setPixelSize(b.subPx);
-			small.setBold(true);
-			p.setFont(small);
-			p.setPen(QColor("#b8c0cb"));
-			p.drawText(b.rect.adjusted(0, 24, 0, -2), Qt::AlignCenter, b.sublabel);
-		} else {
-			p.drawText(b.rect, Qt::AlignCenter, b.label);
-		}
+		p.setBrush(down ? QColor(0, 0, 0, 120) : QColor(255, 255, 255, 40));
+		p.drawRoundedRect(b.rect, b.radius, b.radius);
 	}
-
-	// Small model line at the bottom.
-	p.setPen(QColor("#6b7480"));
-	QFont small("DejaVu Sans");
-	small.setPixelSize(11);
-	p.setFont(small);
-	p.drawText(QRectF(BODY.left(), BODY.bottom() - 38, BODY.width(), 24),
-			 Qt::AlignHCenter | Qt::AlignVCenter, "DM32EMU  -  C-SKY CK803S");
 }
 
 QString RadioWidget::keyForEvent(QKeyEvent *event) const
