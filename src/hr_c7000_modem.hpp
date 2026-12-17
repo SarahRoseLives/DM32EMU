@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -36,7 +37,27 @@ public:
 	bool pcm_mic_enabled() const { return (audio_control_ & (1u << 4)) != 0; }
 	bool fm_tx_active() const { return fm_tx_; }
 
+	// The prompt FIFO (modem-hrc7000.md 8.4): the CPU writes 64 bytes (32
+	// int16 samples, low byte first) to modem RAM 0x980..0x9BF per chunk; the
+	// FIFO holds two chunks and plays one every 4 ms at 8 kHz. AUDIO_CONTROL
+	// b31 reads 1 while both halves hold unplayed audio.
+	static constexpr uint32_t PROMPT_FIFO_OFF = 0x980u;
+	static constexpr uint32_t PROMPT_CHUNK_SAMPLES = 32u;
+	static constexpr uint32_t PROMPT_CHUNK_BYTES = PROMPT_CHUNK_SAMPLES * 2u;
+	static constexpr uint32_t AUDIO_RING_FULL = 1u << 31;
+	static constexpr uint32_t AUDIO_RING_PLAY = 1u << 7;
+	void prompt_fifo_write(uint32_t bytes);
+	bool prompt_fifo_full() const { return prompt_queue_.size() >= 2; }
+	bool prompt_play_enabled() const { return (audio_control_ & AUDIO_RING_PLAY) != 0; }
+	// The FIFO's 8 kHz output since the last call (silence where it ran dry),
+	// at most max samples; older samples beyond the buffer limit are dropped.
+	size_t take_prompt_audio(int16_t *out, size_t max);
+	uint64_t prompt_chunks_pushed() const { return prompt_pushed_; }
+	uint64_t prompt_chunks_refused() const { return prompt_refused_; }
+	uint64_t prompt_chunks_played() const { return prompt_played_; }
+
 private:
+	void prompt_boundary();
 	void capture_tx(uint64_t apb_cycles);
 	void capture_phy(uint64_t apb_cycles);
 	void flush_phy();
@@ -72,4 +93,12 @@ private:
 	bool phy_last_valid_ = false;
 	uint64_t fm_half_next_apb_ = 0;
 	std::vector<int16_t> fm_samples_;
+	uint32_t prompt_bytes_ = 0;			// bytes of the chunk being written
+	std::deque<std::array<int16_t, 32>> prompt_queue_;	// front = playing when prompt_playing_
+	bool prompt_playing_ = false;
+	uint64_t prompt_next_apb_ = 0;
+	std::deque<int16_t> prompt_out_;
+	uint64_t prompt_pushed_ = 0;
+	uint64_t prompt_refused_ = 0;
+	uint64_t prompt_played_ = 0;
 };

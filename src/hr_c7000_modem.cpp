@@ -14,6 +14,8 @@ constexpr uint64_t APB_HZ = 84000000ull;
 constexpr uint64_t SLOT_APB = APB_HZ * 30ull / 1000ull;
 constexpr uint64_t DEFRAME_APB = 168000ull;
 constexpr uint64_t FM_HALF_APB = APB_HZ * 32ull / 1000ull;
+constexpr uint64_t PROMPT_HALF_APB = APB_HZ * 4ull / 1000ull; // 32 samples at 8 kHz
+constexpr size_t PROMPT_OUT_MAX = 2048;
 
 uint8_t gf_mul8(uint8_t a, uint8_t b)
 {
@@ -73,6 +75,51 @@ void HrC7000Modem::reset()
 	fm_half_next_apb_ = 0;
 	fm_samples_.clear();
 	phy_last_valid_ = false;
+	prompt_bytes_ = 0;
+	prompt_queue_.clear();
+	prompt_playing_ = false;
+	prompt_next_apb_ = 0;
+	prompt_out_.clear();
+	prompt_pushed_ = prompt_refused_ = prompt_played_ = 0;
+}
+
+void HrC7000Modem::prompt_fifo_write(uint32_t bytes)
+{
+	prompt_bytes_ += bytes;
+	while (prompt_bytes_ >= PROMPT_CHUNK_BYTES) {
+		prompt_bytes_ -= PROMPT_CHUNK_BYTES;
+		if (prompt_fifo_full()) {
+			prompt_refused_++;
+			continue;
+		}
+		std::array<int16_t, 32> chunk{};
+		for (uint32_t i = 0; i < PROMPT_CHUNK_SAMPLES; i++)
+			chunk[i] = (int16_t)(ram_[PROMPT_FIFO_OFF + 2u * i] | (ram_[PROMPT_FIFO_OFF + 2u * i + 1u] << 8));
+		prompt_queue_.push_back(chunk);
+		prompt_pushed_++;
+	}
+}
+
+// A 4 ms boundary: the half that played is free, the other one starts.
+void HrC7000Modem::prompt_boundary()
+{
+	if (prompt_playing_ && !prompt_queue_.empty()) prompt_queue_.pop_front();
+	prompt_playing_ = !prompt_queue_.empty();
+	if (prompt_playing_) {
+		prompt_played_++;
+		prompt_out_.insert(prompt_out_.end(), prompt_queue_.front().begin(), prompt_queue_.front().end());
+	} else {
+		prompt_out_.insert(prompt_out_.end(), PROMPT_CHUNK_SAMPLES, (int16_t)0);
+	}
+	while (prompt_out_.size() > PROMPT_OUT_MAX) prompt_out_.pop_front();
+}
+
+size_t HrC7000Modem::take_prompt_audio(int16_t *out, size_t max)
+{
+	const size_t n = std::min(max, prompt_out_.size());
+	std::copy_n(prompt_out_.begin(), n, out);
+	prompt_out_.erase(prompt_out_.begin(), prompt_out_.begin() + (std::ptrdiff_t)n);
+	return n;
 }
 
 uint32_t HrC7000Modem::read(uint32_t off, uint32_t size) const
@@ -89,7 +136,7 @@ uint32_t HrC7000Modem::read(uint32_t off, uint32_t size) const
 	case 0x41C: return layer2_status_;
 	default: break;
 	}
-	if (off == 0x080u) return audio_control_;
+	if (off == 0x080u) return (audio_control_ & ~AUDIO_RING_FULL) | (prompt_fifo_full() ? AUDIO_RING_FULL : 0u);
 	if (off == 0x56Cu) return fm_addr_sw_;
 	if (off < 0x100u || off >= 0x600u) return 0;
 	return regs_[(off - 0x100u) / 4u];
@@ -97,7 +144,7 @@ uint32_t HrC7000Modem::read(uint32_t off, uint32_t size) const
 
 void HrC7000Modem::write(uint32_t off, uint32_t value, uint32_t size, uint64_t apb_cycles)
 {
-	if (off == 0x080u) { audio_control_ = value; return; }
+	if (off == 0x080u) { audio_control_ = value & ~AUDIO_RING_FULL; return; }
 	if (off < 0x100u || off >= 0x600u) return;
 	if (size != 4) {
 		const uint32_t idx = (off - 0x100u) / 4u;
@@ -240,6 +287,12 @@ void HrC7000Modem::inject_rx()
 
 void HrC7000Modem::tick(uint64_t apb_cycles)
 {
+	// The prompt FIFO's 4 ms clock runs free, as on the chip.
+	if (prompt_next_apb_ == 0) prompt_next_apb_ = apb_cycles + PROMPT_HALF_APB;
+	while (apb_cycles >= prompt_next_apb_) {
+		prompt_boundary();
+		prompt_next_apb_ += PROMPT_HALF_APB;
+	}
 	if (!fm_samples_.empty() && fm_half_next_apb_ == 0) fm_half_next_apb_ = apb_cycles + FM_HALF_APB;
 	if (fm_half_next_apb_ != 0 && apb_cycles >= fm_half_next_apb_) {
 		emit_fm_half();

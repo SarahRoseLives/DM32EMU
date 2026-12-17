@@ -15,19 +15,23 @@ void FmFrontend::reset()
 	audio_.clear();
 }
 
-void FmFrontend::modulate(const int16_t *audio, size_t count)
+void FmFrontend::modulate(const int16_t *audio, size_t count, uint32_t deviation_hz)
 {
+	const double full_scale = deviation_hz != 0 ? deviation_hz : deviation_hz_;
 	constexpr size_t ratio = VirtualRfIqChannel::SAMPLE_RATE_HZ / 8000;
 	std::vector<IqSample> iq;
 	iq.reserve(count * ratio);
 	for (size_t n = 0; n < count; n++) {
-		const double deviation = (double)audio[n] / 32768.0 * deviation_hz_;
+		const double deviation = (double)audio[n] / 32768.0 * full_scale;
 		const double step = 2.0 * M_PI * deviation / VirtualRfIqChannel::SAMPLE_RATE_HZ;
 		for (size_t k = 0; k < ratio; k++) {
-			iq.push_back({(float)std::cos(phase_), (float)std::sin(phase_)});
+			// Step first: each IQ sample then ends the phase advance of the
+			// audio sample it belongs to, so a receiver integrating 30 phase
+			// steps per 8 kHz sample gets this sample's deviation exactly.
 			phase_ += step;
 			if (phase_ > M_PI) phase_ -= 2.0 * M_PI;
 			if (phase_ < -M_PI) phase_ += 2.0 * M_PI;
+			iq.push_back({(float)std::cos(phase_), (float)std::sin(phase_)});
 		}
 	}
 	emit_iq(iq.data(), iq.size());

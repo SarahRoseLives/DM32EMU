@@ -42,6 +42,9 @@ target_link_libraries(dm32core PUBLIC ZLIB::ZLIB)
 add_executable(dm32emu src/main.cpp)
 target_link_libraries(dm32emu PRIVATE dm32core)
 
+add_executable(dm32dual src/dual_main.cpp)
+target_link_libraries(dm32dual PRIVATE dm32core)
+
 enable_testing()
 add_test(NAME cpu_smoke COMMAND dm32emu --self-test)
 add_subdirectory(tests)
