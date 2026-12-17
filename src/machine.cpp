@@ -165,7 +165,7 @@ void Machine::fill_microphone()
 			sample = mic_fifo_.front();
 			mic_fifo_.pop_front();
 		} else {
-			sample = (int16_t)(8000.0 * std::sin(2.0 * M_PI * 1000.0 * pcm_phase_ / 8000.0));
+			sample = mic_test_tone_ ? (int16_t)(8000.0 * std::sin(2.0 * M_PI * 1000.0 * pcm_phase_ / 8000.0)) : 0;
 			pcm_phase_ = (pcm_phase_ + 1u) % 8000u;
 		}
 		write16(SYS_SRAM_BASE + 2u * i, (uint16_t)sample);
@@ -883,10 +883,11 @@ void Machine::tick(uint64_t cycles)
 					samples[i] = mic_fifo_.front();
 					mic_fifo_.pop_front();
 				} else {
-					samples[i] = (int16_t)(8000.0 * std::sin(2.0 * M_PI * 1000.0 * pcm_phase_ / 8000.0));
+					samples[i] = mic_test_tone_ ? (int16_t)(8000.0 * std::sin(2.0 * M_PI * 1000.0 * pcm_phase_ / 8000.0)) : 0;
 					pcm_phase_ = (pcm_phase_ + 1u) % 8000u;
 				}
 			}
+			if (fm_tx_tap_) fm_tx_tap_(samples, 80);
 			fm_->modulate(samples, 80);
 			fm_tx_next_apb_ += 840000ull;
 		}
