@@ -139,6 +139,20 @@ QString hexBytes(const QByteArray &data)
 	return out;
 }
 
+// UART text as a terminal would show it: CR LF is one newline, a lone CR is dropped, tabs
+// and printable characters are kept, other control bytes are shown as \xNN.
+QString terminalText(const QByteArray &data)
+{
+	QString out;
+	for (char c : data) {
+		const unsigned b = (unsigned char)c;
+		if (b == '\n' || b == '\t' || (b >= 32 && b < 127)) out += QChar(b);
+		else if (b == '\r') continue;
+		else out += QStringLiteral("\\x%1").arg(b, 2, 16, QChar('0'));
+	}
+	return out;
+}
+
 QString hexDump(uint32_t addr, const QByteArray &data)
 {
 	QString out;
@@ -250,6 +264,8 @@ private:
 	QLineEdit *sym_filter_ = nullptr;
 	QLabel *bridge_label_ = nullptr;
 	QPlainTextEdit *uart_log_ = nullptr;
+	QCheckBox *uart_raw_ = nullptr;
+	int uart_last_dir_ = -1;	// 0 = host to radio, 1 = radio to host, -1 = none yet
 	QLineEdit *uart_input_ = nullptr;
 	QLabel *pc_label_ = nullptr;
 
@@ -535,9 +551,13 @@ void MainWindow::createDebugDock()
 	connect(uart_input_, &QLineEdit::returnPressed, this, &MainWindow::sendUartLine);
 	connect(send_button, &QPushButton::clicked, this, &MainWindow::sendUartLine);
 	connect(clear_button, &QPushButton::clicked, uart_log_, &QPlainTextEdit::clear);
+	connect(clear_button, &QPushButton::clicked, this, [this] { uart_last_dir_ = -1; });
+	uart_raw_ = new QCheckBox(QStringLiteral("Show escapes"), uart_tab);
+	uart_raw_->setToolTip(QStringLiteral("One line per chunk with \\r \\n and other control bytes spelled out"));
 	send_row->addWidget(uart_input_);
 	send_row->addWidget(send_button);
 	send_row->addWidget(clear_button);
+	send_row->addWidget(uart_raw_);
 	uart_layout->addLayout(uart_row);
 	uart_layout->addWidget(uart_log_);
 	uart_layout->addLayout(send_row);
@@ -778,11 +798,25 @@ void MainWindow::onBridgeReady(const QString &path)
 void MainWindow::appendUart(const QByteArray &data, bool radioToHost)
 {
 	if (data.isEmpty()) return;
-	uart_log_->appendPlainText((radioToHost ? QStringLiteral(">> ") : QStringLiteral("<< ")) +
-				   hexBytes(data));
-	QTextCursor cursor = uart_log_->textCursor();
-	cursor.movePosition(QTextCursor::End);
-	uart_log_->setTextCursor(cursor);
+	if (uart_raw_->isChecked()) {
+		// Every chunk on its own line, with control characters escaped.
+		uart_log_->appendPlainText((radioToHost ? QStringLiteral(">> ") : QStringLiteral("<< ")) +
+					   hexBytes(data));
+	} else {
+		// A transcript: the text keeps flowing in the same line until the direction changes.
+		QTextCursor cursor(uart_log_->document());
+		cursor.movePosition(QTextCursor::End);
+		const int dir = radioToHost ? 1 : 0;
+		if (dir != uart_last_dir_) {
+			if (!uart_log_->document()->isEmpty() && !cursor.atBlockStart()) cursor.insertText(QStringLiteral("\n"));
+			cursor.insertText(radioToHost ? QStringLiteral(">> ") : QStringLiteral("<< "));
+			uart_last_dir_ = dir;
+		}
+		cursor.insertText(terminalText(data));
+	}
+	QTextCursor end = uart_log_->textCursor();
+	end.movePosition(QTextCursor::End);
+	uart_log_->setTextCursor(end);
 }
 
 void MainWindow::refreshMemory()
