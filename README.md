@@ -29,7 +29,7 @@ cmake --build build
 ```
 
 This builds the command-line emulator `build/dm32emu`. If Qt6 Widgets,
-Network and DBus are available, it also builds the GUI `build/dm32gui`. ZLIB is
+Network, DBus and Svg are available, it also builds the GUI `build/dm32gui`. ZLIB is
 required for reading backup ZIPs. No C-SKY toolchain is needed at run time. An ELF is only used for
 symbols; the emulator executes the application image itself.
 

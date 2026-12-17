@@ -404,6 +404,10 @@ void MainWindow::createActions()
 
 	QMenu *view = menuBar()->addMenu(QStringLiteral("&View"));
 	view->addAction(debug_dock_->toggleViewAction());
+	auto *smooth = view->addAction(QStringLiteral("&Smooth LCD"));
+	smooth->setCheckable(true);
+	smooth->setChecked(radio_->smoothing());
+	connect(smooth, &QAction::toggled, radio_, &RadioWidget::setSmoothing);
 }
 
 void MainWindow::createDebugDock()
